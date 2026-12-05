@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AnyToDev 會員管理</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Microsoft JhengHei UI", system-ui, sans-serif; }
+    body { margin: 0; background: #0c121e; color: #e9eff8; }
+    main { width: min(1100px, calc(100% - 32px)); margin: 32px auto; }
+    h1 { margin-bottom: 4px; }
+    .muted { color: #91a0b8; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(280px,1fr)); gap: 16px; margin: 20px 0; }
+    section { background: #141e2f; border: 1px solid #33455e; border-radius: 14px; padding: 18px; }
+    label { display: block; margin: 10px 0 5px; color: #91a0b8; font-size: 14px; }
+    input { box-sizing: border-box; width: 100%; border: 1px solid #33455e; border-radius: 9px; padding: 10px; background: #0e1827; color: #e9eff8; }
+    button { margin-top: 12px; border: 0; border-radius: 9px; padding: 10px 16px; background: #35b9ff; color: #071926; font-weight: 700; cursor: pointer; }
+    button.secondary { background: #1f2e44; color: #e9eff8; }
+    button.warning { background: #ffb84d; color: #291700; }
+    .status-on { color: #5ce2b2; font-weight: 700; }
+    .status-off { color: #ffb84d; font-weight: 700; }
+    #message { min-height: 24px; color: #5ce2b2; white-space: pre-wrap; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border-bottom: 1px solid #33455e; padding: 9px; text-align: left; }
+    th { color: #91a0b8; }
+    .hidden { display: none; }
+    code { word-break: break-all; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>AnyToDev 會員管理</h1>
+  <div class="muted">管理員登入後可建立序號、手動增加天數及查看會員。</div>
+  <p id="message"></p>
+
+  <section id="login">
+    <h2>管理員登入</h2>
+    <label for="email">電子郵件</label>
+    <input id="email" type="email" autocomplete="username">
+    <label for="password">密碼</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <button id="loginButton">登入</button>
+  </section>
+
+  <div id="dashboard" class="hidden">
+    <section>
+      <h2>公開測試會員</h2>
+      <p id="testModeStatus" class="muted">正在讀取狀態…</p>
+      <div class="muted">開啟後，已完成 Email 驗證的登入會員可直接使用且不計算天數；正式方案仍優先顯示真實效期。</div>
+      <button id="testModeButton" class="warning">讀取中…</button>
+    </section>
+
+    <section id="renewals"><h2>續約待核帳</h2><button id="reloadRenewals">更新待核帳清單</button><div id="renewalList"></div></section>
+    <div class="grid">
+      <section>
+        <h2>建立啟用序號</h2>
+        <label for="codePlan">方案代碼</label>
+        <input id="codePlan" value="pro_30">
+        <label for="codeName">方案名稱</label>
+        <input id="codeName" value="30 天會員">
+        <label for="codeDays">會員天數</label>
+        <input id="codeDays" type="number" value="30" min="1" max="3650">
+        <label for="codeQuantity">建立數量</label>
+        <input id="codeQuantity" type="number" value="1" min="1" max="100">
+        <button id="createCodesButton">建立序號</button>
+        <p><code id="codes"></code></p>
+      </section>
+
+      <section>
+        <h2>手動增加會員天數</h2>
+        <label for="grantEmail">會員電子郵件</label>
+        <input id="grantEmail" type="email">
+        <label for="grantPlan">方案代碼</label>
+        <input id="grantPlan" value="manual_30">
+        <label for="grantName">方案名稱</label>
+        <input id="grantName" value="管理員開通 30 天">
+        <label for="grantDays">增加天數</label>
+        <input id="grantDays" type="number" value="30" min="1" max="3650">
+        <button id="grantButton">增加天數</button>
+      </section>
+    </div>
+
+    <section>
+      <button id="refreshButton" class="secondary">重新整理會員</button>
+      <button id="logoutButton" class="secondary">登出</button>
+      <div style="overflow:auto;margin-top:12px">
+        <table>
+          <thead><tr><th>電子郵件</th><th>狀態</th><th>方案</th><th>到期日</th><th>剩餘天數</th><th>裝置</th></tr></thead>
+          <tbody id="members"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+<script src="config.js"></script>
+<script>
+(() => {
+  "use strict";
+  const cfg = window.ANYTODEV_ADMIN_CONFIG || {};
+  const $ = id => document.getElementById(id);
+  let session = JSON.parse(sessionStorage.getItem("anytodev-admin-session") || "null");
+  let testAccessEnabled = null;
+
+  function message(text, error = false) {
+    $("message").textContent = text;
+    $("message").style.color = error ? "#ff6978" : "#5ce2b2";
+  }
+  async function api(path, body, authenticated = true) {
+    if (!cfg.supabaseUrl || !cfg.publishableKey || cfg.supabaseUrl.includes("YOUR_PROJECT")) {
+      throw new Error("請先複製 config.example.js 為 config.js，並填入 Supabase 專案資料。");
+    }
+    const headers = {"apikey": cfg.publishableKey, "Content-Type": "application/json"};
+    if (authenticated && session?.access_token) headers.Authorization = `Bearer ${session.access_token}`;
+    const response = await fetch(cfg.supabaseUrl.replace(/\/$/, "") + path, {
+      method: "POST", headers, body: JSON.stringify(body || {})
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || data.msg || data.error_description || data.error || response.statusText);
+    return data;
+  }
+  async function login() {
+    try {
+      session = await api("/auth/v1/token?grant_type=password", {
+        email: $("email").value.trim(), password: $("password").value
+      }, false);
+      sessionStorage.setItem("anytodev-admin-session", JSON.stringify(session));
+      await showDashboard();
+    } catch (error) { message(error.message, true); }
+  }
+  async function rpc(name, body = {}) {
+    return api(`/rest/v1/rpc/${name}`, body, true);
+  }
+  async function showDashboard() {
+    $("login").classList.add("hidden");
+    $("dashboard").classList.remove("hidden");
+    await loadSettings();
+    await refreshMembers();
+    await loadRenewals();
+  }
+  function renderSettings(settings) {
+    testAccessEnabled = Boolean(settings.test_access_enabled);
+    $("testModeStatus").textContent = testAccessEnabled
+      ? "目前：已開啟。測試會員不限天數，可在驗證裝置後使用。"
+      : "目前：已關閉。只有仍在有效期內的正式會員可以使用。";
+    $("testModeStatus").className = testAccessEnabled ? "status-on" : "status-off";
+    $("testModeButton").textContent = testAccessEnabled ? "關閉公開測試模式" : "開啟公開測試模式";
+  }
+  async function loadSettings() {
+    try {
+      renderSettings(await rpc("admin_get_membership_settings"));
+    } catch (error) {
+      testAccessEnabled = null;
+      $("testModeStatus").textContent = "讀取失敗";
+      $("testModeStatus").className = "status-off";
+      $("testModeButton").textContent = "重新讀取";
+      message(error.message, true);
+    }
+  }
+  async function toggleTestAccess() {
+    if (testAccessEnabled === null) {
+      await loadSettings();
+      return;
+    }
+    const next = !testAccessEnabled;
+    const verb = next ? "開啟" : "關閉";
+    if (!window.confirm(`確定要${verb}公開測試模式嗎？`)) return;
+    try {
+      renderSettings(await rpc("admin_set_test_access", {p_enabled: next}));
+      message(`已${verb}公開測試模式`);
+      await refreshMembers();
+    } catch (error) { message(error.message, true); }
+  }
+  async function loadRenewals(){
+    const list=$("renewalList");
+    try{
+      const rows=await rpc("admin_pending_renewals");
+      list.replaceChildren();
+      if(!rows.length) list.textContent="目前沒有待核帳訂單。";
+      for(const r of rows){
+        const row=document.createElement("p");
+        row.textContent=[r.email,r.ref,r.months+" 個月","NT$"+r.amount,new Date(r.reported_at).toLocaleString()].join(" · ");
+        const button=document.createElement("button");button.textContent="確認收款並續約";
+        button.onclick=async()=>{
+          if(!confirm("已在 Richart 核對 "+r.ref+"、NT$"+r.amount+"，確定替 "+r.email+" 續約 "+r.months+" 個月？"))return;
+          button.disabled=true;
+          try{const expiry=await rpc("admin_approve_renewal",{p_id:r.id});await refreshMembers();await loadRenewals();message("續約完成，到期日 "+new Date(expiry).toLocaleString());}
+          catch(error){message(error.message,true);button.disabled=false;}
+        };row.append(document.createElement("br"),button);list.append(row);
+      }
+    }catch(error){list.textContent="無法取得待核帳清單："+error.message;}
+  }
+  $("reloadRenewals").onclick=loadRenewals;
+  async function refreshMembers() {
+    try {
+      const rows = await rpc("admin_list_members");
+      $("members").replaceChildren(...rows.map(row => {
+        const tr = document.createElement("tr");
+        const values = [
+          row.email, row.account_status, row.plan_name || "未開通",
+          row.expires_at ? new Date(row.expires_at).toLocaleString() : (row.remaining_days < 0 ? "測試期間" : "—"),
+          row.remaining_days < 0 ? "不限" : row.remaining_days, `${row.device_count}/2`
+        ];
+        for (const value of values) {
+          const td = document.createElement("td");
+          td.textContent = String(value);
+          tr.appendChild(td);
+        }
+        return tr;
+      }));
+      message(`已載入 ${rows.length} 位會員`);
+    } catch (error) {
+      message(error.message, true);
+      if (/JWT|token|登入/i.test(error.message)) logout();
+    }
+  }
+  async function createCodes() {
+    try {
+      const rows = await rpc("admin_create_activation_codes", {
+        p_plan_code: $("codePlan").value.trim(),
+        p_plan_name: $("codeName").value.trim(),
+        p_duration_days: Number($("codeDays").value),
+        p_quantity: Number($("codeQuantity").value),
+        p_max_redemptions: 1,
+        p_valid_until: null
+      });
+      $("codes").textContent = rows.map(row => row.code).join("\n");
+      message("序號已建立；明文只顯示這一次，請立即妥善保存。");
+    } catch (error) { message(error.message, true); }
+  }
+  async function grant() {
+    try {
+      const result = await rpc("admin_grant_membership", {
+        p_email: $("grantEmail").value.trim(),
+        p_plan_code: $("grantPlan").value.trim(),
+        p_plan_name: $("grantName").value.trim(),
+        p_duration_days: Number($("grantDays").value)
+      });
+      message(`已增加會員天數；新到期日：${new Date(result.expires_at).toLocaleString()}`);
+      await refreshMembers();
+    } catch (error) { message(error.message, true); }
+  }
+  function logout() {
+    session = null;
+    sessionStorage.removeItem("anytodev-admin-session");
+    $("dashboard").classList.add("hidden");
+    $("login").classList.remove("hidden");
+    message("已登出");
+  }
+  $("loginButton").addEventListener("click", login);
+  $("createCodesButton").addEventListener("click", createCodes);
+  $("grantButton").addEventListener("click", grant);
+  $("testModeButton").addEventListener("click", toggleTestAccess);
+  $("refreshButton").addEventListener("click", refreshMembers);
+  $("logoutButton").addEventListener("click", logout);
+  if (session?.access_token) showDashboard().catch(error => { message(error.message, true); logout(); });
+})();
+</script>
+</body>
+</html>
