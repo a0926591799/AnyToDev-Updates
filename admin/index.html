@@ -44,6 +44,13 @@
 
   <div id="dashboard" class="hidden">
     <section>
+      <h2>Dot 續約開通權限</h2>
+      <label for="dotFingerprint">Dot 瀏覽器顯示的配對碼</label>
+      <input id="dotFingerprint" autocomplete="off" maxlength="64">
+      <button id="pairDot">授權此瀏覽器</button>
+      <button id="revokeDot" class="secondary">撤銷 Dot 權限</button>
+    </section>
+    <section>
       <h2>公開測試會員</h2>
       <p id="testModeStatus" class="muted">正在讀取狀態…</p>
       <div class="muted">開啟後，已完成 Email 驗證的登入會員可直接使用且不計算天數；正式方案仍優先顯示真實效期。</div>
@@ -190,6 +197,18 @@
     }catch(error){list.textContent="無法取得待核帳清單："+error.message;}
   }
   $("reloadRenewals").onclick=loadRenewals;
+  async function pairDot(revoke) {
+    const fingerprint = $("dotFingerprint").value.trim().toLowerCase();
+    if (!revoke && !/^[0-9a-f]{64}$/.test(fingerprint)) return message("請貼上完整配對碼", true);
+    if (!confirm(revoke ? "撤銷 Dot 的開通權限？" : "將開通權限授予此配對碼並取代舊授權？")) return;
+    try {
+      await rpc("admin_pair_dot", {p_fingerprint: revoke ? null : fingerprint});
+      $("dotFingerprint").value = "";
+      message(revoke ? "Dot 權限已撤銷" : "Dot 瀏覽器已獲續約開通權限");
+    } catch (error) { message(error.message, true); }
+  }
+  $("pairDot").onclick = () => pairDot(false);
+  $("revokeDot").onclick = () => pairDot(true);
   async function refreshMembers() {
     try {
       const rows = await rpc("admin_list_members");

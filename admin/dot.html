@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AnyToDev 續約開通</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif}body{max-width:38rem;margin:3rem auto;padding:1rem;background:#101925;color:#edf4fc}
+input,button{font:inherit;padding:.65rem;margin:.35rem 0}input{width:95%}output{display:block;overflow-wrap:anywhere;margin:1rem 0}button{cursor:pointer}pre{white-space:pre-wrap}
+</style>
+<main><h1>續約開通</h1><details><summary>配對此瀏覽器</summary><p>將以下配對碼交給管理員授權。</p><output id="pair"></output></details>
+<form id="lookup"><label for="ref">付款編號</label><input id="ref" required pattern="[Rr][A-Fa-f0-9]{19}" autocomplete="off">
+<button>查詢指定訂單</button></form><pre id="result" role="status"></pre><button id="approve" hidden>已核對入帳，開通此單</button></main>
+<script src="config.js"></script><script src="dot.js"></script></html>
